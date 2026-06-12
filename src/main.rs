@@ -12,6 +12,7 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    dotenvy::dotenv().ok();
     let args = Args::parse();
 
     let base_url = env::var("OPENROUTER_BASE_URL")
@@ -27,6 +28,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_api_key(api_key);
 
     let client = Client::with_config(config);
+    let is_local = std::env::var("LOCAL")
+        .map(|local| local == "true")
+        .unwrap_or(false);
+
+    let local_model =
+        env::var("MODEL").unwrap_or_else(|_| "google/gemini-3-flash-preview".to_string());
+
+    let model = if is_local {
+        local_model
+    } else {
+        "anthropic/claude-haiku-4.5".to_string()
+    };
 
     #[allow(unused_variables)]
     let response: Value = client
@@ -38,17 +51,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "content": args.prompt
                 }
             ],
-            "model": "anthropic/claude-haiku-4.5",
+            "model": model,
         }))
         .await?;
 
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     eprintln!("Logs from your program will appear here!");
 
-    // TODO: Uncomment the lines below to pass the first stage
-    // if let Some(content) = response["choices"][0]["message"]["content"].as_str() {
-    //     println!("{}", content);
-    // }
+    if let Some(content) = response["choices"][0]["message"]["content"].as_str() {
+        println!("{}", content);
+    }
 
     Ok(())
 }
