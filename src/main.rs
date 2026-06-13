@@ -1,13 +1,39 @@
 use async_openai::{Client, config::OpenAIConfig};
 use clap::Parser;
-use serde_json::{Value, json};
-use std::{env, process};
+use serde::Deserialize;
+use serde_json::{Error, Value, json};
+use std::{
+    env,
+    fs::OpenOptions,
+    io::{Bytes, Read},
+    process,
+};
 
 #[derive(Parser)]
 #[command(author, version, about)]
 struct Args {
     #[arg(short = 'p', long)]
     prompt: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ToolCallFunctionArgument {
+    pub(crate) file_path: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ToolCallFunction {
+    pub(crate) name: String,
+    pub(crate) arguments: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ToolCall {
+    pub(crate) function: ToolCallFunction,
+    pub(crate) index: u32,
+    pub(crate) id: String,
+    #[serde(rename = "type")]
+    pub(crate) tool_type: String,
 }
 
 #[tokio::main]
@@ -76,8 +102,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     eprintln!("Logs from your program will appear here!");
+    if let Some(tool_calls) = response["choices"][0]["message"]["tool_calls"].as_array() {
+        for tool_call in tool_calls {
+            let call: ToolCall = serde_json::from_value(tool_call.clone())?;
 
-    if let Some(content) = response["choices"][0]["message"]["content"].as_str() {
+            if call.function.name == "Read" {
+                let mut open_options = OpenOptions::new();
+                open_options.read(true);
+
+                let arguments: Result<ToolCallFunctionArgument, Error> =
+                    serde_json::from_str(call.function.arguments.as_str());
+                match arguments {
+                    Ok(arguments) => {
+                        let mut content = String::new();
+
+                        if let Ok(mut file) = open_options.open(arguments.file_path) {
+                            let _ = file.read_to_string(&mut content);
+                            println!("{}", content);
+                        }
+                    }
+                    Err(err) => {
+                        println!("{}", err);
+                    }
+                }
+            }
+        }
+    } else if let Some(content) = response["choices"][0]["message"]["content"].as_str() {
         println!("{}", content);
     }
 
