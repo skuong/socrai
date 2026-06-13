@@ -1,13 +1,10 @@
-use async_openai::{Client, config::OpenAIConfig};
+mod client;
+mod model;
+mod tools;
 use clap::Parser;
-use serde::Deserialize;
-use serde_json::{Error, Value, json};
-use std::{
-    env,
-    fs::OpenOptions,
-    io::{Bytes, Read},
-    process,
-};
+use serde_json::{Value, json};
+
+use crate::tools::{Message, ToolCall, handle_tool_calls};
 
 #[derive(Parser)]
 #[command(author, version, about)]
@@ -16,119 +13,56 @@ struct Args {
     prompt: String,
 }
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct ToolCallFunctionArgument {
-    pub(crate) file_path: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct ToolCallFunction {
-    pub(crate) name: String,
-    pub(crate) arguments: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct ToolCall {
-    pub(crate) function: ToolCallFunction,
-    pub(crate) index: u32,
-    pub(crate) id: String,
-    #[serde(rename = "type")]
-    pub(crate) tool_type: String,
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
     let args = Args::parse();
 
-    let base_url = env::var("OPENROUTER_BASE_URL")
-        .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string());
+    let client = client::new();
 
-    let api_key = env::var("OPENROUTER_API_KEY").unwrap_or_else(|_| {
-        eprintln!("OPENROUTER_API_KEY is not set");
-        process::exit(1);
-    });
+    let model = model::new();
+    let tools = vec![tools::read()];
+    let mut messages = vec![Message {
+        role: "user".to_string(),
+        content: Some(args.prompt.clone()),
+        tool_calls: None,
+        tool_call_id: None,
+    }];
 
-    let config = OpenAIConfig::new()
-        .with_api_base(base_url)
-        .with_api_key(api_key);
+    loop {
+        let response: Value = client
+            .chat()
+            .create_byot(json!({
+                "messages": messages,
+                "model": model,
+                "tools": tools
+            }))
+            .await?;
 
-    let client = Client::with_config(config);
-    let is_local = std::env::var("LOCAL")
-        .map(|local| local == "true")
-        .unwrap_or(false);
+        if let Some(tool_calls) = response["choices"][0]["message"]["tool_calls"].as_array() {
+            let calls: Vec<ToolCall> = tool_calls
+                .iter()
+                .map(|value| serde_json::from_value(value.clone()))
+                .collect::<Result<_, serde_json::Error>>()?;
 
-    let local_model =
-        env::var("MODEL").unwrap_or_else(|_| "google/gemini-3-flash-preview".to_string());
+            let assistant_message = Message {
+                role: "assistant".to_string(),
+                content: None,
+                tool_calls: Some(calls.iter().cloned().collect()),
+                tool_call_id: None,
+            };
 
-    let model = if is_local {
-        local_model
-    } else {
-        "anthropic/claude-haiku-4.5".to_string()
-    };
+            messages.push(assistant_message);
 
-    #[allow(unused_variables)]
-    let response: Value = client
-        .chat()
-        .create_byot(json!({
-            "messages": [
-                {
-                    "role": "user",
-                    "content": args.prompt
-                }
-            ],
-            "model": model,
-            "tools": [
-                {
-                  "type": "function",
-                  "function": {
-                    "name": "Read",
-                    "description": "Read and return the contents of a file",
-                    "parameters": {
-                      "type": "object",
-                      "properties": {
-                        "file_path": {
-                          "type": "string",
-                          "description": "The path to the file to read"
-                        }
-                      },
-                      "required": ["file_path"]
-                    }
-                  }
-                }
-            ]
-        }))
-        .await?;
-
-    // You can use print statements as follows for debugging, they'll be visible when running tests.
-    eprintln!("Logs from your program will appear here!");
-    if let Some(tool_calls) = response["choices"][0]["message"]["tool_calls"].as_array() {
-        for tool_call in tool_calls {
-            let call: ToolCall = serde_json::from_value(tool_call.clone())?;
-
-            if call.function.name == "Read" {
-                let mut open_options = OpenOptions::new();
-                open_options.read(true);
-
-                let arguments: Result<ToolCallFunctionArgument, Error> =
-                    serde_json::from_str(call.function.arguments.as_str());
-                match arguments {
-                    Ok(arguments) => {
-                        let mut content = String::new();
-
-                        if let Ok(mut file) = open_options.open(arguments.file_path) {
-                            let _ = file.read_to_string(&mut content);
-                            println!("{}", content);
-                        }
-                    }
-                    Err(err) => {
-                        println!("{}", err);
-                    }
+            if let Some(tool_messages) = handle_tool_calls(&calls)? {
+                for message in tool_messages {
+                    messages.push(message);
                 }
             }
+        } else if let Some(content) = response["choices"][0]["message"]["content"].as_str() {
+            println!("{}", content);
+            break;
         }
-    } else if let Some(content) = response["choices"][0]["message"]["content"].as_str() {
-        println!("{}", content);
     }
 
     Ok(())
