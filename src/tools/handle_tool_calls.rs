@@ -1,6 +1,9 @@
 use open_file::OpenFileOperation;
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    process::Command,
+};
 
 use crate::tools::{create_tool_message, open_file};
 
@@ -13,6 +16,11 @@ pub(crate) struct ReadToolFunctionArgument {
 pub(crate) struct WriteToolFunctionArgument {
     pub(crate) file_path: String,
     pub(crate) content: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct BashToolFunctionArgument {
+    pub(crate) command: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -63,6 +71,24 @@ pub fn handle_tool_calls(tool_calls: &Vec<ToolCall>) -> Result<Option<Vec<Messag
 
             if let Ok(_) = file.write_all(content.as_bytes()) {
                 messages.push(create_tool_message(call.id.clone(), content));
+            }
+        } else if call.function.name == "Bash" {
+            let arguments: BashToolFunctionArgument =
+                serde_json::from_str(call.function.arguments.as_str())
+                    .map_err(|err| err.to_string())?;
+
+            let output = Command::new("sh")
+                .arg("-c")
+                .arg(arguments.command)
+                .output()
+                .map_err(|err| err.to_string())?;
+
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+                messages.push(create_tool_message(call.id.clone(), stdout));
+            } else {
+                let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                messages.push(create_tool_message(call.id.clone(), stderr));
             }
         }
     }
