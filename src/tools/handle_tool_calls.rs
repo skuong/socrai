@@ -5,7 +5,10 @@ use std::{
     process::Command,
 };
 
-use crate::tools::{create_tool_message, open_file};
+use crate::tools::{
+    BashTool, ReadTool, WriteTool, create_tool_message,
+    get_function_arguments_from_tool_call::ToolCallFunctionArgument, open_file,
+};
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReadToolFunctionArgument {
@@ -49,46 +52,38 @@ pub(crate) struct ToolCall {
 pub fn handle_tool_calls(tool_calls: &Vec<ToolCall>) -> Result<Option<Vec<Message>>, String> {
     let mut messages: Vec<Message> = vec![];
 
-    for call in tool_calls {
-        if call.function.name == "Read" {
-            let arguments: ReadToolFunctionArgument =
-                serde_json::from_str(call.function.arguments.as_str())
-                    .map_err(|err| err.to_string())?;
+    for tool_call in tool_calls {
+        if tool_call.function.name == "Read" {
+            let file_path = ReadTool.get_function_args(tool_call)?;
 
             let mut content = String::new();
-            let mut file = open_file(arguments.file_path, OpenFileOperation::Read)?;
+            let mut file = open_file(file_path, OpenFileOperation::Read)?;
 
             if let Ok(_) = file.read_to_string(&mut content) {
-                messages.push(create_tool_message(call.id.clone(), content));
+                messages.push(create_tool_message(tool_call.id.clone(), content));
             }
-        } else if call.function.name == "Write" {
-            let arguments: WriteToolFunctionArgument =
-                serde_json::from_str(call.function.arguments.as_str())
-                    .map_err(|err| err.to_string())?;
-
-            let content = arguments.content;
-            let mut file = open_file(arguments.file_path, OpenFileOperation::Write)?;
+        } else if tool_call.function.name == "Write" {
+            let (content, file_path) = WriteTool.get_function_args(tool_call)?;
+            let mut file = open_file(file_path, OpenFileOperation::Write)?;
 
             if let Ok(_) = file.write_all(content.as_bytes()) {
-                messages.push(create_tool_message(call.id.clone(), content));
+                messages.push(create_tool_message(tool_call.id.clone(), content));
             }
-        } else if call.function.name == "Bash" {
-            let arguments: BashToolFunctionArgument =
-                serde_json::from_str(call.function.arguments.as_str())
-                    .map_err(|err| err.to_string())?;
+        } else if tool_call.function.name == "Bash" {
+            let command = BashTool.get_function_args(tool_call)?;
 
             let output = Command::new("sh")
                 .arg("-c")
-                .arg(arguments.command)
+                .arg(command)
                 .output()
                 .map_err(|err| err.to_string())?;
 
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-                messages.push(create_tool_message(call.id.clone(), stdout));
+                messages.push(create_tool_message(tool_call.id.clone(), stdout));
             } else {
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                messages.push(create_tool_message(call.id.clone(), stderr));
+                messages.push(create_tool_message(tool_call.id.clone(), stderr));
             }
         }
     }
