@@ -1,10 +1,8 @@
+use open_file::OpenFileOperation;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs::OpenOptions,
-    io::{Read, Write},
-};
+use std::io::{Read, Write};
 
-use crate::tools::create_tool_message;
+use crate::tools::{create_tool_message, open_file};
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReadToolFunctionArgument {
@@ -45,35 +43,26 @@ pub fn handle_tool_calls(tool_calls: &Vec<ToolCall>) -> Result<Option<Vec<Messag
 
     for call in tool_calls {
         if call.function.name == "Read" {
-            let mut open_options = OpenOptions::new();
-            open_options.read(true);
-
             let arguments: ReadToolFunctionArgument =
                 serde_json::from_str(call.function.arguments.as_str())
                     .map_err(|err| err.to_string())?;
 
             let mut content = String::new();
+            let mut file = open_file(arguments.file_path, OpenFileOperation::Read)?;
 
-            if let Ok(mut file) = open_options.open(arguments.file_path) {
-                if let Ok(_) = file.read_to_string(&mut content) {
-                    messages.push(create_tool_message(call.id.clone(), content));
-                }
+            if let Ok(_) = file.read_to_string(&mut content) {
+                messages.push(create_tool_message(call.id.clone(), content));
             }
         } else if call.function.name == "Write" {
-            let mut open_options = OpenOptions::new();
-            open_options.append(true);
-            open_options.create(true);
-
             let arguments: WriteToolFunctionArgument =
                 serde_json::from_str(call.function.arguments.as_str())
                     .map_err(|err| err.to_string())?;
 
             let content = arguments.content;
+            let mut file = open_file(arguments.file_path, OpenFileOperation::Write)?;
 
-            if let Ok(mut file) = open_options.open(arguments.file_path) {
-                if let Ok(_) = file.write_all(content.as_bytes()) {
-                    messages.push(create_tool_message(call.id.clone(), content));
-                }
+            if let Ok(_) = file.write_all(content.as_bytes()) {
+                messages.push(create_tool_message(call.id.clone(), content));
             }
         }
     }

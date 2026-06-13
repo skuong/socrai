@@ -10,6 +10,9 @@ pub(crate) use bash_tool::bash;
 mod create_tool_message;
 pub(crate) use create_tool_message::create_tool_message;
 
+mod open_file;
+pub(crate) use open_file::open_file;
+
 mod handle_tool_calls;
 pub(crate) use handle_tool_calls::Message;
 pub(crate) use handle_tool_calls::ToolCall;
