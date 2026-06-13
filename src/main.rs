@@ -21,7 +21,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = client::new();
 
     let model = model::new();
-    let tools = vec![tools::read()];
+    let tools = vec![tools::read(), tools::write()];
     let mut messages = vec![Message {
         role: "user".to_string(),
         content: Some(args.prompt.clone()),
